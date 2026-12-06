@@ -300,7 +300,7 @@ src/app
 
 - **HTTP interceptor** adds the access token, and on a 401 calls refresh once, then retries or redirects to login.
 - **Route guards** hide screens by role (UX only; the real security is in the backend).
-- Tokens are kept **in memory** (with the refresh token handled carefully). The exact storage choice becomes part of the JWT ADR.
+- The **access token is kept in memory only** (not localStorage). The **refresh token lives in an HttpOnly cookie** that JavaScript cannot read, so an XSS bug cannot steal it. On startup the app calls `/auth/refresh` to restore the session. Recorded in ADR-0002.
 
 ---
 

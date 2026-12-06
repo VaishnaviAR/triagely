@@ -52,9 +52,9 @@
 |---|---|---|---|---|
 | GET | `/public/tenants/{slug}` | Public | Company name for the portal page. 404 if unknown. | AUTH-01 |
 | POST | `/auth/register` | Public | Customer self-registration. Body: `tenantSlug, email, password, fullName` | AUTH-01 |
-| POST | `/auth/login` | Public | Body: `tenantSlug, email, password`. Returns access + refresh token. | AUTH-02 |
-| POST | `/auth/refresh` | Public (refresh token) | Rotates refresh token, returns new pair | AUTH-03 |
-| POST | `/auth/logout` | Any | Revokes the refresh token | AUTH-04 |
+| POST | `/auth/login` | Public | Body: `tenantSlug, email, password`. Returns the access token in the JSON body and sets the refresh token as an HttpOnly cookie (never in the body). | AUTH-02 |
+| POST | `/auth/refresh` | Public (refresh cookie) | **No request body.** Reads the refresh token from the `refresh_token` cookie, rotates it (sets a new cookie) and returns a new access token. A reused old token returns 401 and revokes that token chain. | AUTH-03 |
+| POST | `/auth/logout` | Any | Revokes the refresh token from the cookie and clears the cookie | AUTH-04 |
 | GET | `/auth/me` | Any | Current user profile and role | AUTH-06 |
 
 ### 2.2 Users and tenant settings (`user`, `tenant`)
@@ -187,10 +187,30 @@ There is deliberately **no** create, update or delete endpoint for the audit log
 POST /api/v1/auth/login
 { "tenantSlug": "acme", "email": "priya@example.com", "password": "S3cret!pass" }
 ```
+```http
+HTTP/1.1 200 OK
+Set-Cookie: refresh_token=r3fr3sh...; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth; Max-Age=604800
+```
 ```json
-{ "accessToken": "eyJ...", "refreshToken": "r3fr3sh...", "expiresInSeconds": 900,
+{ "accessToken": "eyJ...", "expiresInSeconds": 900,
   "user": { "id": 7, "fullName": "Priya", "role": "CUSTOMER" } }
 ```
+
+**Refresh (no body, the browser sends the cookie automatically)**
+```http
+POST /api/v1/auth/refresh
+Cookie: refresh_token=r3fr3sh...
+```
+```json
+{ "accessToken": "eyJ...(new)", "expiresInSeconds": 900 }
+```
+The response also carries a new `Set-Cookie` with the rotated refresh token.
+
+**Refresh-token cookie rules**
+- Attributes: `HttpOnly` (JavaScript cannot read it), `Secure`, `SameSite=Strict`, `Path=/api/v1/auth` (sent only to auth endpoints), `Max-Age` equal to the refresh token lifetime.
+- The access token stays in the response body and is held **in memory** by the Angular app. After a page reload the app calls `/auth/refresh` once to get a new access token.
+- Because this endpoint is cookie-authenticated, it needs CSRF protection: `SameSite=Strict` plus a check that the `Origin` header is an allowed origin.
+- In development, Angular (`:4200`) calls the API (`:8080`) cross-origin, so use the Angular dev proxy or enable CORS with `allowCredentials` and send requests with `withCredentials: true`.
 
 **Create ticket**
 ```http

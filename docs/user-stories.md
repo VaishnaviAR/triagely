@@ -25,14 +25,14 @@
 | Comments and Attachments | COM | 4 | 4 to 5 |
 | SLA | SLA | 4 | 5 |
 | AI Triage | TRI | 5 | 6 to 7 |
-| Knowledge Base | KB | 4 | 8 |
+| Knowledge Base | KB | 5 | 8 |
 | RAG Draft Replies | RAG | 5 | 9 |
 | Duplicate Detection | DUP | 3 | 10 |
 | Evaluation and Dashboard | EVAL | 3 | 7 to 10 |
 | Audit and Administration | ADM | 3 | 3 to 5 |
 | Notifications | NOT | 1 | Stretch |
 
-Total: 46 stories (40 Must, 6 Should; see the priority tag on each).
+Total: 47 stories (40 Must, 7 Should; see the priority tag on each).
 
 ---
 
@@ -48,18 +48,20 @@ As a **Customer**, I want to create an account on a company's support portal, so
 
 ### US-AUTH-02: User logs in (Must, Week 3)
 As a **user**, I want to log in with my email and password, so that I can access my workspace.
-- Given valid credentials, when I log in, then I receive an access token and a refresh token.
+- Given valid credentials for a company, when I log in, then I receive an access token in the response and a refresh token in an HttpOnly cookie (never in the response body).
 - Given a wrong password or unknown email, when I log in, then I get the same generic "invalid credentials" error.
 - Given 5 failed attempts in a short window, when I try again, then I am temporarily blocked.
 
 ### US-AUTH-03: Session renews automatically (Must, Week 3)
 As a **user**, I want my session to renew without logging in again, so that I am not interrupted mid-work.
-- Given my access token expired and my refresh token is valid, when the app calls refresh, then I get a new access token (and a rotated refresh token).
+- Given my access token expired and my refresh cookie is valid, when the app calls refresh (no request body), then I get a new access token and the cookie is replaced with a rotated refresh token.
 - Given my refresh token is expired or revoked, when I call refresh, then I get a 401 and must log in again.
+- Given an old refresh token that was already replaced, when someone sends it again, then the server returns 401, revokes that token chain, and records a `REFRESH_TOKEN_REUSE_DETECTED` audit entry.
+- Given I reload the page, when the app starts, then it silently calls refresh and restores my session without asking me to log in.
 
 ### US-AUTH-04: User logs out (Must, Week 3)
 As a **user**, I want to log out, so that nobody else can use my session on a shared computer.
-- Given I am logged in, when I log out, then my refresh token is revoked and cannot be used again.
+- Given I am logged in, when I log out, then my refresh token is revoked, the refresh cookie is cleared, and the token cannot be used again.
 
 ### US-AUTH-05: Admin creates team members (Must, Week 3)
 As an **Admin**, I want to create Agent accounts and change roles, so that my team can work in the system.
@@ -192,6 +194,8 @@ As an **Agent**, I want to accept or change each suggestion, so that I stay in c
 As a **System**, I want failed AI jobs retried and parked safely, so that a provider outage never stops ticket handling.
 - Given the AI provider returns an error, when the job runs, then it is retried with backoff.
 - Given retries are exhausted, when the job fails, then it goes to the dead-letter queue and the ticket stays usable with manual triage.
+- Given the app crashes right after a ticket is saved, when it restarts, then the triage job is still published (the intent was stored in the same transaction as the ticket) and no manual action is needed.
+- Given a triage job is stuck beyond the time limit, when the sweeper runs, then it is re-queued up to a retry limit and only then marked `FAILED`.
 
 ### US-TRI-05: Admin toggles AI features (Should, Week 7)
 As an **Admin**, I want to turn AI triage on or off for my company, so that I control cost and risk.
@@ -220,6 +224,13 @@ As a **System**, I want articles chunked and embedded when published or edited, 
 As an **Agent**, I want to search articles in natural language, so that I find answers even when I do not know the exact words.
 - Given a published article about refunds, when I search "get my money back", then that article ranks in the results.
 - Given articles from another company, when I search, then none of them appear.
+- Given the vector store is unavailable, when I search, then I see a clear "search is temporarily unavailable" message, not an empty result list.
+
+### US-KB-05: Admin rebuilds the search index (Should, Week 8)
+As an **Admin**, I want to rebuild the knowledge-base search index from stored articles, so that search and drafting recover after a vector-store loss or an embedding-model change.
+- Given published articles exist in the database, when I start a re-index, then the request returns 202 and every published article's chunks are re-embedded and stored again in the background.
+- Given the re-index finishes, when I check the result, then the number of indexed chunks matches the number of chunk rows for my company.
+- Given I am an Agent or Customer, when I start a re-index, then I get a 403.
 
 ---
 
@@ -238,6 +249,7 @@ As an **Agent**, I want each draft to show the articles it used, so that I can v
 ### US-RAG-03: Draft declines when knowledge is missing (Must, Week 9)
 As an **Agent**, I want the AI to say it does not know instead of guessing, so that customers never get invented answers.
 - Given no article passes the relevance threshold, when I request a draft, then I see "not enough information in the knowledge base" and no fabricated reply.
+- Given the vector store or the AI provider is unavailable, when I request a draft, then the draft ends as `FAILED` with a "try again later" message, never as "not enough information".
 
 ### US-RAG-04: Agent edits and sends the draft (Must, Week 9)
 As an **Agent**, I want to edit the draft before sending, so that the final reply is mine.
@@ -318,4 +330,6 @@ As a **Customer**, I want an email when my ticket gets a reply or changes status
 1. **Categories and priorities:** fixed lists for the MVP (for example Billing, Technical, Account, General; Low, Medium, High, Urgent) or configurable? Assumed fixed. Decide in 1.4.
 2. **Business hours for SLA:** 24x7 in the MVP (assumed).
 3. **Ticket numbering:** per company sequence (`ACME-1042`) or global ID? Decide in 1.4.
-4. **Agent visibility:** can agents see all tickets or only team queues? Assumed all in the company.
+4. **Agent visibility:** can agents see all tickets or only team queues? Assumed all in the company. (Decided: all tickets in the company.)
+5. **Embedding model tracking:** add an `embedding_model` column to `kb_chunks` so re-indexing can target chunks produced by an old model? Decide when writing the KB migration (Week 8).
+6. **Outbox for AI jobs:** TRI-04 assumes the job intent is stored in the same transaction as the ticket. The exact table (`outbox_events`, or a `PENDING` row) is decided in ADR-0003.
