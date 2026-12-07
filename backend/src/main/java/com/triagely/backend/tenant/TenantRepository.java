@@ -4,8 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;
 
-public class TenantRepository {
-    Optional<Tenant> findBySlug(String slug) {
-        return null;
-    }
+public interface TenantRepository extends JpaRepository<Tenant, Long> {
+
+    Optional<Tenant> findBySlug(String slug);
 }
